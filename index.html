@@ -4,6 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Cube Solver | কিউব সলভার</title>
+<meta name="description" content="Scan your 3×3 cube with a camera or enter it by hand, then follow the solution on a 3D cube. In English and Bangla.">
+<meta name="author" content="Imran Arif">
+<meta property="og:type" content="website">
+<link rel="canonical" href="https://cube-solver-two.vercel.app/">
+<meta property="og:url" content="https://cube-solver-two.vercel.app/">
+<meta property="og:title" content="Cube Solver">
+<meta property="og:description" content="Scan your 3×3 cube with a camera or enter it by hand, then follow the solution on a 3D cube. In English and Bangla. Built by Imran Arif.">
+<meta property="og:image" content="https://cube-solver-two.vercel.app/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,"Noto Sans Bengali",sans-serif;background:#10141c;color:#e8ecf4;line-height:1.5}
@@ -32,6 +43,7 @@ video{width:100%;height:100%;object-fit:cover}
 #msg{color:#ffb4a8;text-align:center;min-height:1.5em;margin:6px 0}
 [hidden]{display:none!important}
 ol{padding-left:20px;margin:0}
+footer{text-align:center;color:#9aa6bd;font-size:.9rem;padding:8px 14px 28px}footer a{color:inherit;display:inline-block;padding:4px}
 </style>
 <!-- Vercel Web Analytics: counts visits on the deployed site only -->
 <script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments)}</script>
@@ -78,6 +90,7 @@ ol{padding-left:20px;margin:0}
 </div>
 </section>
 </main>
+<footer><span data-t="built">Built by Imran Arif, Senior Software Engineer</span><br><a href="https://arifimran1.github.io/" data-t="portfolio">Portfolio</a> · <a href="https://www.linkedin.com/in/arifimran1/">LinkedIn</a> · <a href="https://github.com/Arifimran1">GitHub</a></footer>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script id="lib" type="text/js-worker">(function() {
   // Centers
@@ -2212,7 +2225,7 @@ let CAP=2500,TINT=.6,PRE=2,POST=1;
 const $=id=>document.getElementById(id);
 const F='URFDLB', STD={U:'#f4f4f4',R:'#d9232e',F:'#14a44d',D:'#ffd500',L:'#ff7a00',B:'#1456d9'};
 const HEX={...STD};
-const T={en:{title:'Cube Solver',intro:'Enter your 3×3 cube by hand or scan it with a camera, then follow the solution on a 3D cube.',how:'How to use',
+const T={en:{title:'Cube Solver',built:'Built by Imran Arif, Senior Software Engineer',portfolio:'Portfolio',intro:'Enter your 3×3 cube by hand or scan it with a camera, then follow the solution on a 3D cube.',how:'How to use',
 steps:['Pick any side as the front and remember which side is on top.','Scan the 6 sides in the order shown, or paint the colors by hand. Any sticker colors work.','Compare every square with your cube, then press Solve.','Hold the cube with the same top and front, and follow each move.'],
 input:'Your cube',manual:'Manual',scan:'Camera scan',capture:'Capture face',flip:'Switch camera',upload:'Upload photo',scanTip:'Fill the grid with one face. Use even light and avoid glare. For a photo, crop it close to the face.',
 paint:'Pick a color, then tap squares.',netTip:'Layout: top row is Up; middle row is Left, Front, Right, Back; bottom is Down.',solve:'Solve',random:'Random cube',reset:'Reset',view:'3D view',drag:'Drag to rotate the view.',
@@ -2223,7 +2236,7 @@ cw:'clockwise',ccw:'counter-clockwise',half:'twice (180°)',turn:(f,d)=>`Turn th
 step:(i,n)=>`Move ${i} of ${n}`,done:'Solved! 🎉',start:n=>`${n} moves. Press ▶ to start.`,
 wait:'Preparing solver, a few seconds…',already:'This cube is already solved.',
 eCount:(c,n)=>`The ${c} side's color appears ${n} times. It must appear 9 times.`,ePiece:'Some pieces have an impossible color combination. Check the colors and how each face was held.',eTwist:'This state cannot be solved: a corner or edge looks twisted or swapped. Check the colors again.',eCam:'Camera not available. Use Upload photo or Manual input.'},
-bn:{title:'কিউব সলভার',intro:'আপনার ৩×৩ কিউবের রং হাতে দিন অথবা ক্যামেরায় স্ক্যান করুন, তারপর ৩ডি কিউবে সমাধান দেখুন।',how:'কীভাবে ব্যবহার করবেন',
+bn:{title:'কিউব সলভার',built:'তৈরি করেছেন Imran Arif, সিনিয়র সফটওয়্যার ইঞ্জিনিয়ার',portfolio:'পোর্টফোলিও',intro:'আপনার ৩×৩ কিউবের রং হাতে দিন অথবা ক্যামেরায় স্ক্যান করুন, তারপর ৩ডি কিউবে সমাধান দেখুন।',how:'কীভাবে ব্যবহার করবেন',
 steps:['যেকোনো একটি পাশকে সামনে ধরুন এবং উপরে কোন পাশ আছে মনে রাখুন।','দেখানো ক্রমে ৬টি পাশ স্ক্যান করুন, অথবা হাতে রং বসান। যেকোনো রঙের স্টিকার চলবে।','প্রতিটি ঘর কিউবের সাথে মিলিয়ে "সমাধান করুন" চাপুন।','একই পাশ উপরে ও সামনে রেখে প্রতিটি চাল অনুসরণ করুন।'],
 input:'আপনার কিউব',manual:'হাতে দিন',scan:'ক্যামেরা স্ক্যান',capture:'ছবি নিন',flip:'ক্যামেরা বদলান',upload:'ছবি আপলোড',scanTip:'একটি পাশ দিয়ে গ্রিড পূরণ করুন। সমান আলো রাখুন, ঝলক এড়ান। আপলোডের ছবি পাশটির কাছাকাছি ক্রপ করুন।',
 paint:'একটি রং বেছে ঘরে চাপ দিন।',netTip:'বিন্যাস: উপরের সারি উপরের পাশ; মাঝের সারি বাম, সামনে, ডান, পেছনে; নিচে নিচের পাশ।',solve:'সমাধান করুন',random:'এলোমেলো কিউব',reset:'রিসেট',view:'৩ডি ভিউ',drag:'ঘোরাতে টেনে ধরুন।',
