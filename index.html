@@ -23,7 +23,9 @@ button.on,button.primary{background:#3b6cf6}button:disabled{opacity:.4;cursor:de
 video{width:100%;height:100%;object-fit:cover}
 .grid{position:absolute;inset:15%;display:grid;grid-template-columns:repeat(3,1fr);pointer-events:none}
 .grid i{border:2px solid #fff;display:flex;align-items:center;justify-content:center}
-.grid i b{width:35%;aspect-ratio:1;border-radius:50%;border:1px solid #000}
+.grid i b{width:35%;border-width:2px;aspect-ratio:1;border-radius:50%;border:1px solid #000}
+#how3d{display:flex;justify-content:center;height:150px}
+#arrow{font-size:3.5rem;color:#ffd500;align-self:center;order:1;width:1.2em}
 #view{width:100%;aspect-ratio:1;touch-action:none;cursor:grab}
 #move{font-size:2rem;font-weight:700;text-align:center}
 .center{text-align:center}.muted{color:#9aa6bd;font-size:.9rem}
@@ -42,9 +44,14 @@ ol{padding-left:20px;margin:0}
 <h2 data-t="input"></h2>
 <div class="row"><button id="mManual" class="on" data-t="manual"></button><button id="mScan" data-t="scan"></button></div>
 <div id="scanBox" hidden>
+  <div id="how3d"><b id="arrow" aria-hidden="true"></b></div>
   <p id="guide" class="center"></p>
+  <p class="muted center" data-t="anyway"></p>
+  <div class="row" id="sides"></div>
+  <p class="muted center" data-t="retake"></p>
   <div class="cam"><video id="video" playsinline muted autoplay></video><div class="grid" id="grid"></div></div>
   <div class="row"><button class="primary" id="shot" data-t="capture"></button><button id="flip" data-t="flip"></button>
+  <button id="torch" data-t="torch" hidden></button>
   <label class="btn"><span data-t="upload"></span><input type="file" id="file" accept="image/*" hidden></label></div>
   <p class="muted center" data-t="scanTip"></p>
 </div>
@@ -61,6 +68,7 @@ ol{padding-left:20px;margin:0}
 <div id="view"></div>
 <p class="muted center" data-t="drag"></p>
 <div id="player" hidden>
+  <p id="holdRow" class="center"></p>
   <div id="move"></div><p id="desc" class="center"></p>
   <div class="row"><button id="first">⏮</button><button id="prev">◀</button><button id="play">▶ ▶</button><button id="next" class="primary">▶</button></div>
   <p id="count" class="center muted"></p><p id="all" class="center"></p>
@@ -2106,28 +2114,123 @@ ol{padding-left:20px;margin:0}
 }).call(this);
 </script>
 <script>
+/* ---- scan resolver: from 6 x 9 measured colours to the most likely REAL cube ---- */
+const FACES='URFDLB', ROT=[6,3,0,7,4,1,8,5,2], SCAN=[2,1,5,4,0,3], /* slots in guided order F R B L U D */ SEARCH=[2,1,0,4,5,3];
+const CORNERS=[[8,9,20],[6,18,38],[0,36,47],[2,45,11],[29,26,15],[27,44,24],[33,53,42],[35,17,51]];
+const EDGES=[[5,10],[7,19],[3,37],[1,46],[32,16],[28,25],[30,43],[34,52],[23,12],[21,41],[50,39],[48,14]];
+const faceOf=k=>k/9|0;
+function lab([r,g,b]){
+  const l=v=>(v/=255)>.04045?((v+.055)/1.055)**2.4:v/12.92;r=l(r);g=l(g);b=l(b);
+  const f=t=>t>.008856?Math.cbrt(t):7.787*t+16/116;
+  const x=f((r*.4124+g*.3576+b*.1805)/.95047),y=f(r*.2126+g*.7152+b*.0722),z=f((r*.0193+g*.1192+b*.9505)/1.08883);
+  return[116*y-16,500*(x-y),200*(y-z)];
+}
+let LW=.25;
+const labDist=(p,q)=>(p[0]-q[0])**2*LW+(p[1]-q[1])**2+(p[2]-q[2])**2;
+const dist=(a,b)=>labDist(lab(a),lab(b));
+/* minimum-cost assignment (Hungarian): column chosen for each row */
+function assign(cost){const n=cost.length,u=Array(n+1).fill(0),v=Array(n+1).fill(0),p=Array(n+1).fill(0),way=[];
+  for(let i=1;i<=n;i++){p[0]=i;let j0=0;const min=Array(n+1).fill(Infinity),used=Array(n+1).fill(false);
+    do{used[j0]=true;const i0=p[j0];let d=Infinity,j1=0;
+      for(let j=1;j<=n;j++)if(!used[j]){const c=cost[i0-1][j-1]-u[i0]-v[j];if(c<min[j]){min[j]=c;way[j]=j0}if(min[j]<d){d=min[j];j1=j}}
+      for(let j=0;j<=n;j++)if(used[j]){u[p[j]]+=d;v[j]-=d}else min[j]-=d;j0=j1}while(p[j0]);
+    do{const j=way[j0];p[j0]=p[j];j0=j}while(j0)}
+  const r=[];for(let j=1;j<=n;j++)r[p[j]-1]=j-1;return r}
+const permute=a=>a.length<2?[a]:a.flatMap((x,i)=>permute([...a.slice(0,i),...a.slice(i+1)]).map(p=>[x,...p]));
+const oddPerm=a=>{let p=0;for(let i=0;i<a.length;i++)for(let k=i+1;k<a.length;k++)if(a[i]>a[k])p^=1;return p};
+
+/* cost[k][c]: how badly sticker k (position order) fits colour c. Returns the cheapest solvable cube. */
+function bestCube(cost){
+  const part=(P)=>{const m=P[0].length,n=P.length,all=[],low=[];
+    for(let p=0;p<n;p++){all[p]=[];low[p]=[];for(let j=0;j<n;j++){const o=[];for(let r=0;r<m;r++){let s=0;for(let i=0;i<m;i++)s+=cost[P[p][(r+i)%m]][faceOf(P[j][i])];o.push(s)}all[p][j]=o;low[p][j]=Math.min(...o)}}
+    /* cheapest twists whose total is legal */
+    const twist=perm=>{let dp=Array(m).fill(null);dp[0]={c:0,t:[]};perm.forEach((j,p)=>{const nx=Array(m).fill(null);dp.forEach((s,q)=>{if(s)for(let r=0;r<m;r++){const c=s.c+all[p][j][r],z=(q+r)%m;if(!nx[z]||c<nx[z].c)nx[z]={c,t:[...s.t,r]}}});dp=nx});return{c:dp[0].c,t:dp[0].t,perm}};
+    const perm=assign(low),best=twist(perm);let alt=null;
+    return{P,m,best,odd:oddPerm(perm),alt(){if(!alt)for(let a=0;a<n;a++)for(let b=a+1;b<n;b++){const q=perm.slice();[q[a],q[b]]=[q[b],q[a]];const t=twist(q);if(!alt||t.c<alt.c)alt=t}return alt}}};
+  const C=part(CORNERS),E=part(EDGES);let c=C.best,e=E.best;
+  if(C.odd!=E.odd){const a=C.alt(),b=E.alt();if(a.c+e.c<c.c+b.c)c=a;else e=b}
+  const st=Array(54);for(let f=0;f<6;f++)st[f*9+4]=f;
+  for(const[X,s]of[[C,c],[E,e]])s.perm.forEach((j,p)=>{for(let i=0;i<X.m;i++)st[X.P[p][(s.t[p]+i)%X.m]]=faceOf(X.P[j][i])});
+  return{cost:c.c+e.c,st};
+}
+const MOVE_COST=2; /* only breaks ties, in favour of the order the guide shows */
+/* D[slot][i][colourSlot]. Finds where each scanned side belongs and how it was turned.
+   Slot F (scanned first) is the front exactly as it was held. */
+function arrangeSides(D,keep){
+  const X=D.map(f=>f.map(d=>{const m=Math.min(...d);return d.map(v=>v-m)}));
+  const cornerAt=[],edgeAt=[];
+  for(let d=0;d<6;d++){cornerAt.push(CORNERS.filter(p=>Math.max(...p.map(k=>SEARCH.indexOf(faceOf(k))))==d));edgeAt.push(EDGES.filter(p=>Math.max(...p.map(k=>SEARCH.indexOf(faceOf(k))))==d))}
+  const maps=[[0,1,2,3,4,5,6,7,8]];for(let r=1;r<4;r++)maps.push(ROT.map(i=>maps[r-1][i]));
+  let best=null,second=null;let last=0,leaves=0;const t0=Date.now();const GAP=60,all=permute(SEARCH.slice(1));
+  /* search with a small error budget first and widen it only if nothing fits */
+  for(const budget of[400,1200,3000,6000,12000,1e9]){if(best&&best.total<=last)break;last=budget;leaves=0;
+  for(const rest of keep?[SEARCH.slice(1).map(p=>keep.src[p])]:all){
+    const src=[];src[2]=2;SEARCH.slice(1).forEach((pos,n)=>src[pos]=rest[n]);
+    const moved=src.filter((s,p)=>s!=p).length,row=Array(54);
+    const eN=[],cN=[];EDGES.forEach(([a,b])=>{eN.push([faceOf(a),faceOf(b)],[faceOf(b),faceOf(a)])});
+    CORNERS.forEach(p=>{const q=p.map(faceOf);cN.push(q,[q[1],q[2],q[0]],[q[2],q[0],q[1]])});
+    (function go(d,turn,lb,turns,owner){
+      const pen=(moved+turn)*MOVE_COST;if(leaves>3000||best&&Date.now()-t0>1500||lb+pen>budget||best&&lb+pen>best.total+GAP)return;
+      if(d==6){leaves++;const r=bestCube(row);const total=r.cost+pen,key=r.st.map(c=>src[c]).join('')+src.join('');
+        const cand={total,cost:r.cost,st:r.st,src:src.slice(),turns:turns.slice(),key,dev:moved+turn};
+        if(!best||total<best.total){if(best&&best.key!=key)second=best;best=cand}else if(best.key!=key&&(!second||total<second.total))second=cand;return}
+      const pos=SEARCH[d],s=src[pos];
+      for(let r=keep?keep.turns[pos]:0;r<(keep?keep.turns[pos]+1:d?4:1);r++){for(let i=0;i<9;i++){const x=X[s][maps[r][i]];row[pos*9+i]=src.map(c=>x[c])}
+        /* lower bound: best piece per position; if two positions want the same piece, one must take its next best */
+        let l=lb;const own=owner.slice();
+        const add=(names,m,score,base)=>{let b1=1e9,b2=1e9,w=0;for(let n=0;n<names.length;n+=m){let v=1e9;for(let r=0;r<m;r++)v=Math.min(v,score(names[n+r]));if(v<b1){b2=b1;b1=v;w=n/m}else if(v<b2)b2=v}
+          l+=b1;const id=base+w,g=b2-b1;if(own[id]==null)own[id]=g;else{l+=Math.min(own[id],g);own[id]=Math.max(own[id],g)}};
+        for(const[a,b]of edgeAt[d]){const p=row[a],q=row[b];add(eN,2,n=>p[n[0]]+q[n[1]],0)}
+        for(const[a,b,c]of cornerAt[d]){const p=row[a],q=row[b],z=row[c];add(cN,3,n=>p[n[0]]+q[n[1]]+z[n[2]],12)}
+        turns[pos]=r;go(d+1,turn+(r?1:0),l,turns,own)}
+    })(0,0,0,[],[]);
+  }
+  }
+  return{best,second,maps};
+}
+/* samples[slot][9] rgb, fixed[slot*9+i] = colour slot chosen by hand or undefined */
+function resolveScan(samples,fixed=[],opt={}){
+  const L=samples.map(f=>f.map(lab));let ref=L.map(f=>f[4]),off=L.map(()=>[0,0,0]),D,out;
+  const table=()=>L.map((f,s)=>f.map((p,i)=>{const h=fixed[s*9+i];const q=p.map((v,k)=>v-off[s][k]);return ref.map((r,c)=>h!=null?(h==c?0:1e5):i==4?(s==c?0:1e5):Math.min(CAP,labDist(q,r)))}));
+  const refine=lbl=>{ /* learn each colour from its 9 stickers, and each photo's own tint */
+    ref=ref.map((r,c)=>{const pts=[];L.forEach((f,s)=>f.forEach((p,i)=>{if(lbl[s*9+i]==c)pts.push(p.map((v,k)=>v-off[s][k]))}));return[0,1,2].map(k=>{const a=pts.map(p=>p[k]).sort((x,y)=>x-y);return a.length?a[a.length>>1]:r[k]})});
+    if(TINT)off=L.map((f,s)=>[0,1,2].map(k=>{const a=f.map((p,i)=>p[k]-ref[lbl[s*9+i]][k]).sort((x,y)=>x-y);return a[4]*TINT}))};
+  D=table();
+  for(let n=0;n<PRE;n++){const m=[];D.forEach(f=>f.forEach(d=>m.push(Array.from({length:54},(_,j)=>d[j/9|0]))));refine(assign(m).map(j=>j/9|0));D=table()}
+  for(let n=0;n<POST+1;n++){let o=null;
+    if(!out){const g=arrangeSides(D,{src:[0,1,2,3,4,5],turns:[0,0,0,0,0,0]});if(g.best.cost<400)o=g} /* followed the guide: done */
+    o=o||arrangeSides(D,out&&out.best);out=out?{...o,second:out.second,first:out.first}:{...o,first:o.best};if(n==POST)break;
+    const b=out.best,lbl=[];b.st.forEach((c,k)=>{const pos=faceOf(k);lbl[b.src[pos]*9+out.maps[b.turns[pos]][k%9]]=b.src[c]});refine(lbl);D=table()}
+  const b=out.best,unsure=[];
+  b.st.forEach((c,k)=>{const pos=faceOf(k);if(k%9==4)return;const d=D[b.src[pos]][out.maps[b.turns[pos]][k%9]],own=d[b.src[c]];const other=Math.min(...d.filter((_,j)=>j!=b.src[c]));if(own>other*.6)unsure.push(k)});
+  return{...b,unsure,maps:out.maps,gap:out.second?out.second.cost-out.first.cost:1e9};
+}
+let CAP=2500,TINT=.6,PRE=2,POST=1;
 const $=id=>document.getElementById(id);
-const F='URFDLB', HEX={U:'#f4f4f4',R:'#d9232e',F:'#14a44d',D:'#ffd500',L:'#ff7a00',B:'#1456d9'};
+const F='URFDLB', STD={U:'#f4f4f4',R:'#d9232e',F:'#14a44d',D:'#ffd500',L:'#ff7a00',B:'#1456d9'};
+const HEX={...STD};
 const T={en:{title:'Cube Solver',intro:'Enter your 3×3 cube by hand or scan it with a camera, then follow the solution on a 3D cube.',how:'How to use',
-steps:['Hold the cube with the white center on top and the green center facing you.','Scan the 6 faces, or paint the colors by hand.','Check every color, then press Solve.','Hold the cube the same way (white top, green front) and follow each move.'],
+steps:['Pick any side as the front and remember which side is on top.','Scan the 6 sides in the order shown, or paint the colors by hand. Any sticker colors work.','Compare every square with your cube, then press Solve.','Hold the cube with the same top and front, and follow each move.'],
 input:'Your cube',manual:'Manual',scan:'Camera scan',capture:'Capture face',flip:'Switch camera',upload:'Upload photo',scanTip:'Fill the grid with one face. Use even light and avoid glare. For a photo, crop it close to the face.',
 paint:'Pick a color, then tap squares.',netTip:'Layout: top row is Up; middle row is Left, Front, Right, Back; bottom is Down.',solve:'Solve',random:'Random cube',reset:'Reset',view:'3D view',drag:'Drag to rotate the view.',
 col:{U:'White',R:'Red',F:'Green',D:'Yellow',L:'Orange',B:'Blue'},face:{U:'top',R:'right',F:'front',D:'bottom',L:'left',B:'back'},
-guide:(c,u,n)=>`Face ${n}/6: show the ${c} center, with the ${u} center on top`,
+guide:(f,n)=>`Side ${n}/6: `+{F:'show your front side.',R:'turn the whole cube left, so the right side faces the camera.',B:'turn it left again to show the back.',L:'turn it left once more to show the left side.',U:'go back to the front, then tilt the top toward the camera.',D:'go back to the front, then tilt the bottom toward the camera.'}[f],
+sideName:{U:'Top',R:'Right',F:'Front',D:'Bottom',L:'Left',B:'Back'},retake:'Tap a side name to scan it again.',fixed:'The sides were arranged automatically. Please compare with your cube.',unsure:'Scan complete. Please check the squares marked ?, they were hard to read.',poor:'The colors were hard to read. Scan again in brighter, even light, or fix the wrong squares by hand.',many:'These sides fit together in more than one way. Scan them again in the order the small cube shows.',anyway:'You can also scan in any order and at any tilt. Start with your front side.',same:'Two sides have almost the same center color. Scan in better light, or check that no side was scanned twice.',torch:'Light',hold:'Hold with these centers:',
 cw:'clockwise',ccw:'counter-clockwise',half:'twice (180°)',turn:(f,d)=>`Turn the ${f} face ${d}`,look:'(as seen when looking at that face)',
 step:(i,n)=>`Move ${i} of ${n}`,done:'Solved! 🎉',start:n=>`${n} moves. Press ▶ to start.`,
 wait:'Preparing solver, a few seconds…',already:'This cube is already solved.',
-eCount:(c,n)=>`${c} appears ${n} times. It must appear 9 times.`,ePiece:'Some pieces have an impossible color combination. Check the colors and how each face was held.',eTwist:'This state cannot be solved: a corner or edge looks twisted or swapped. Check the colors again.',eCam:'Camera not available. Use Upload photo or Manual input.'},
+eCount:(c,n)=>`The ${c} side's color appears ${n} times. It must appear 9 times.`,ePiece:'Some pieces have an impossible color combination. Check the colors and how each face was held.',eTwist:'This state cannot be solved: a corner or edge looks twisted or swapped. Check the colors again.',eCam:'Camera not available. Use Upload photo or Manual input.'},
 bn:{title:'কিউব সলভার',intro:'আপনার ৩×৩ কিউবের রং হাতে দিন অথবা ক্যামেরায় স্ক্যান করুন, তারপর ৩ডি কিউবে সমাধান দেখুন।',how:'কীভাবে ব্যবহার করবেন',
-steps:['সাদা সেন্টার উপরে এবং সবুজ সেন্টার নিজের দিকে রেখে কিউব ধরুন।','৬টি পাশ স্ক্যান করুন, অথবা হাতে রং বসান।','সব রং মিলিয়ে দেখে "সমাধান করুন" চাপুন।','একইভাবে (সাদা উপরে, সবুজ সামনে) ধরে প্রতিটি চাল অনুসরণ করুন।'],
+steps:['যেকোনো একটি পাশকে সামনে ধরুন এবং উপরে কোন পাশ আছে মনে রাখুন।','দেখানো ক্রমে ৬টি পাশ স্ক্যান করুন, অথবা হাতে রং বসান। যেকোনো রঙের স্টিকার চলবে।','প্রতিটি ঘর কিউবের সাথে মিলিয়ে "সমাধান করুন" চাপুন।','একই পাশ উপরে ও সামনে রেখে প্রতিটি চাল অনুসরণ করুন।'],
 input:'আপনার কিউব',manual:'হাতে দিন',scan:'ক্যামেরা স্ক্যান',capture:'ছবি নিন',flip:'ক্যামেরা বদলান',upload:'ছবি আপলোড',scanTip:'একটি পাশ দিয়ে গ্রিড পূরণ করুন। সমান আলো রাখুন, ঝলক এড়ান। আপলোডের ছবি পাশটির কাছাকাছি ক্রপ করুন।',
 paint:'একটি রং বেছে ঘরে চাপ দিন।',netTip:'বিন্যাস: উপরের সারি উপরের পাশ; মাঝের সারি বাম, সামনে, ডান, পেছনে; নিচে নিচের পাশ।',solve:'সমাধান করুন',random:'এলোমেলো কিউব',reset:'রিসেট',view:'৩ডি ভিউ',drag:'ঘোরাতে টেনে ধরুন।',
 col:{U:'সাদা',R:'লাল',F:'সবুজ',D:'হলুদ',L:'কমলা',B:'নীল'},face:{U:'উপরের',R:'ডান',F:'সামনের',D:'নিচের',L:'বাম',B:'পেছনের'},
-guide:(c,u,n)=>`পাশ ${num(n)}/৬: ${c} সেন্টার দেখান, ${u} সেন্টার উপরে রাখুন`,
+guide:(f,n)=>`পাশ ${num(n)}/৬: `+{F:'সামনের পাশটি দেখান।',R:'পুরো কিউব বাম দিকে ঘোরান, যাতে ডান পাশ ক্যামেরার দিকে আসে।',B:'আবার বামে ঘুরিয়ে পেছনের পাশ দেখান।',L:'আরেকবার বামে ঘুরিয়ে বাম পাশ দেখান।',U:'সামনের পাশে ফিরে যান, তারপর উপরের পাশ ক্যামেরার দিকে হেলান।',D:'সামনের পাশে ফিরে যান, তারপর নিচের পাশ ক্যামেরার দিকে হেলান।'}[f],
+sideName:{U:'উপর',R:'ডান',F:'সামনে',D:'নিচ',L:'বাম',B:'পেছন'},retake:'কোনো পাশ আবার স্ক্যান করতে তার নামে চাপ দিন।',fixed:'পাশগুলো স্বয়ংক্রিয়ভাবে সাজানো হয়েছে। কিউবের সাথে মিলিয়ে দেখুন।',unsure:'স্ক্যান শেষ। ? চিহ্নিত ঘরগুলো মিলিয়ে দেখুন, এগুলো পড়া কঠিন ছিল।',poor:'রং পরিষ্কার পড়া যায়নি। বেশি ও সমান আলোতে আবার স্ক্যান করুন, বা ভুল ঘরগুলো হাতে ঠিক করুন।',many:'পাশগুলো একাধিকভাবে মিলে যায়। ছোট কিউব যে ক্রমে দেখায় সেভাবে আবার স্ক্যান করুন।',anyway:'যেকোনো ক্রমে ও যেকোনো দিকে হেলিয়েও স্ক্যান করতে পারেন। সামনের পাশ দিয়ে শুরু করুন।',same:'দুটি পাশের সেন্টারের রং প্রায় একই। ভালো আলোতে স্ক্যান করুন, বা একই পাশ দুবার স্ক্যান হয়েছে কিনা দেখুন।',torch:'লাইট',hold:'এই সেন্টার রেখে ধরুন:',
 cw:'ঘড়ির কাঁটার দিকে',ccw:'ঘড়ির কাঁটার উল্টো দিকে',half:'দুইবার (১৮০°)',turn:(f,d)=>`${f} পাশটি ${d} ঘোরান`,look:'(ওই পাশের দিকে তাকালে যেমন দেখায়)',
 step:(i,n)=>`চাল ${num(i)} / ${num(n)}`,done:'সমাধান হয়ে গেছে! 🎉',start:n=>`${num(n)}টি চাল। শুরু করতে ▶ চাপুন।`,
 wait:'সলভার প্রস্তুত হচ্ছে, কয়েক সেকেন্ড…',already:'কিউবটি আগে থেকেই সমাধান করা।',
-eCount:(c,n)=>`${c} রং আছে ${num(n)}টি। থাকতে হবে ৯টি।`,ePiece:'কিছু টুকরার রঙের মিশ্রণ অসম্ভব। রং এবং পাশ ধরার দিক মিলিয়ে দেখুন।',eTwist:'এই অবস্থা সমাধানযোগ্য নয়: কোনো কোণা বা ধার উল্টে বা অদলবদল হয়ে আছে। রং আবার মিলিয়ে দেখুন।',eCam:'ক্যামেরা পাওয়া যাচ্ছে না। ছবি আপলোড করুন বা হাতে রং দিন।'}};
+eCount:(c,n)=>`${c} পাশের রং আছে ${num(n)}টি। থাকতে হবে ৯টি।`,ePiece:'কিছু টুকরার রঙের মিশ্রণ অসম্ভব। রং এবং পাশ ধরার দিক মিলিয়ে দেখুন।',eTwist:'এই অবস্থা সমাধানযোগ্য নয়: কোনো কোণা বা ধার উল্টে বা অদলবদল হয়ে আছে। রং আবার মিলিয়ে দেখুন।',eCam:'ক্যামেরা পাওয়া যাচ্ছে না। ছবি আপলোড করুন বা হাতে রং দিন।'}};
 const num=n=>String(n).replace(/\d/g,d=>'০১২৩৪৫৬৭৮৯'[d]);
 let lang='en'; try{lang=localStorage.getItem('lang')||'en'}catch(e){}
 const solved=()=>[...F].flatMap(f=>Array(9).fill(f));
@@ -2180,7 +2283,7 @@ function makeWorker(){
 makeWorker();
 
 function check(st){
-  for(const f of F){const n=st.filter(x=>x==f).length;if(n!=9)return()=>T[lang].eCount(T[lang].col[f],n)}
+  for(const f of F){const n=st.filter(x=>x==f).length;if(n!=9)return()=>T[lang].eCount(T[lang].face[f],n)}
   const s=st.join(''),c=Cube.fromString(s),j=c.toJSON();
   const perm=a=>new Set(a).size==a.length;
   if(c.asString()!=s||!perm(j.cp)||!perm(j.ep))return()=>T[lang].ePiece;
@@ -2209,6 +2312,7 @@ function show(){
   const m=sol[pos];
   $('move').textContent=m||'✓';
   $('desc').textContent=m?t.turn(t.face[m[0]],m[1]=="'"?t.ccw:m[1]=='2'?t.half:t.cw)+' '+(m[1]=='2'?'':t.look):t.done;
+  $('holdRow').innerHTML=T[lang].hold+' '+['U','F'].map(f=>`${T[lang].sideName[f]} <b style="display:inline-block;width:18px;height:18px;border-radius:4px;vertical-align:middle;background:${HEX[f]}"></b>`).join(' ');
   $('count').textContent=pos==0?t.start(sol.length):m?t.step(pos+1,sol.length):'';
   $('all').innerHTML=sol.map((x,i)=>i==pos?`<b style="color:#6d95ff">[${x}]</b>`:x).join(' ');
   $('prev').disabled=$('first').disabled=pos==0;$('next').disabled=$('play').disabled=pos==sol.length;
@@ -2230,23 +2334,49 @@ $('play').onclick=async()=>{if(playing){playing=false;return show()}playing=true
 const cells=[];
 [null,'U',null,null,'L','F','R','B',null,'D',null,null].forEach(f=>{const d=document.createElement('div');$('net').appendChild(d);if(!f)return;d.className='face';
   for(let i=0;i<9;i++){const b=document.createElement('button'),k=F.indexOf(f)*9+i;b.className='st';cells[k]=b;d.appendChild(b);
-    b.onclick=()=>{if(i==4)return;state[k]=brush;manual[k]=true;changed()}}});
+    b.onclick=()=>{if(i==4)return;state[k]=brush;manual[k]=true;unsure.delete(k);changed()}}});
 [...F].forEach(f=>{const b=document.createElement('button');b.className='sw';b.style.background=HEX[f];b.dataset.c=f;b.onclick=()=>{brush=f;drawNet()};$('palette').appendChild(b)});
 function drawNet(){
-  cells.forEach((b,i)=>{b.style.background=state[i]?HEX[state[i]]:'#555b68';b.textContent=i%9==4?i/9|0?F[i/9|0]:'U':'';b.setAttribute('aria-label',`${F[i/9|0]}${i%9+1} ${state[i]?T[lang].col[state[i]]:'-'}`)});
-  [...$('palette').children].forEach(b=>{b.classList.toggle('on',b.dataset.c==brush);b.textContent=T[lang].col[b.dataset.c]});
+  const sm=(f,i)=>samples[f]&&css(samples[f][i]);
+  cells.forEach((b,i)=>{const f=i/9|0;b.style.background=state[i]?HEX[state[i]]:sm(f,i%9)||'#555b68';b.textContent=i%9==4?F[f]:unsure.has(i)?'?':'';b.setAttribute('aria-label',`${F[f]}${i%9+1} ${state[i]?T[lang].face[state[i]]:'-'}`)});
+  [...$('palette').children].forEach(b=>{const f=b.dataset.c;b.style.background=HEX[f];b.classList.toggle('on',f==brush);b.textContent=custom?f:T[lang].col[f]});
+  [...$('sides').children].forEach(b=>{const f=b.dataset.c,i=F.indexOf(f);b.textContent=(samples[i]?'✓ ':'')+T[lang].sideName[f];b.classList.toggle('on',ORDER[scanI]==f)});
 }
 function changed(){invalidate();drawNet();paint3d(state)}
-let manual=Array(54).fill(false), samples=Array(6).fill(null), scanI=0;
-function clearAll(st){state=st;manual=Array(54).fill(false);samples=Array(6).fill(null);scanI=0;changed();guide()}
+let manual=Array(54).fill(false), samples=Array(6).fill(null), scanI=0, custom=false;
+const css=c=>`rgb(${c.join(',')})`;
+function setColors(o){for(const f of F){HEX[f]=o[f];mats[f].color.set(o[f])}}
+function clearAll(st){custom=false;scanRun++;unsure=new Set();setColors(STD);state=st;manual=Array(54).fill(false);samples=Array(6).fill(null);scanI=0;changed();guide()}
 $('reset').onclick=()=>clearAll(blank());
 $('rand').onclick=()=>{const c=new Cube();let last='';for(let i=0;i<25;){const f=F[Math.random()*6|0];if(f==last)continue;last=f;c.move(f+['',"'",'2'][Math.random()*3|0]);i++}clearAll(c.asString().split(''))};
 
 /* scanning */
 const ORDER=['F','R','B','L','U','D'], TOP={F:'U',R:'U',B:'U',L:'U',U:'B',D:'F'};
-let stream=null, facing='environment';
-function guide(){const t=T[lang],f=ORDER[scanI];$('guide').textContent=t.guide(t.col[f],t.col[TOP[f]],scanI+1)}
-for(let i=0;i<9;i++)$('grid').appendChild(document.createElement('i')).appendChild(document.createElement('b')).style.visibility='hidden';
+let stream=null, facing='environment', torchOn=false;
+$('torch').onclick=()=>{torchOn=!torchOn;stream&&stream.getVideoTracks()[0].applyConstraints({advanced:[{torch:torchOn}]}).catch(()=>{})};
+/* small cube that acts out how to turn the real one */
+const gScene=new THREE.Scene(),gCam=new THREE.PerspectiveCamera(30,1,.1,100);gCam.position.set(3,2.6,7);gCam.lookAt(0,0,0);
+const gCube=new THREE.Mesh(new THREE.BoxGeometry(2,2,2),[...F].map(()=>new THREE.MeshBasicMaterial()));gScene.add(gCube);
+let gRen;try{gRen=new THREE.WebGLRenderer({antialias:true,alpha:true});gRen.setPixelRatio(Math.min(devicePixelRatio,2));gRen.setSize(150,150);$('how3d').appendChild(gRen.domElement)}catch(e){}
+const H=Math.PI/2, TURN={F:[[0,0],[0,0]],R:[[0,0],[0,-H]],B:[[0,-H],[0,-2*H]],L:[[0,-2*H],[0,-3*H]],U:[[0,0],[H,0]],D:[[0,0],[-H,0]]};
+function faceTexture(f){
+  const cv=document.createElement('canvas');cv.width=cv.height=192;const g=cv.getContext('2d'),i=F.indexOf(f),now=ORDER[scanI]==f;
+  g.fillStyle=samples[i]?css(samples[i][4]):now?'#3b6cf6':'#707a90';g.fillRect(0,0,192,192);
+  g.strokeStyle='#08090c';g.lineWidth=8;for(let k=0;k<=3;k++){g.strokeRect(k*64,0,0,192);g.strokeRect(0,k*64,192,0)}
+  g.font='bold 40px system-ui';g.textAlign='center';g.textBaseline='middle';const t=T[lang].sideName[f],w=g.measureText(t).width+20;
+  g.fillStyle='#000b';g.fillRect(96-w/2,68,w,56);g.fillStyle='#fff';g.fillText(t,96,98);
+  return new THREE.CanvasTexture(cv);
+}
+function guide(){$('guide').textContent=T[lang].guide(ORDER[scanI],scanI+1);
+  $('arrow').textContent={F:'',R:'⬅',B:'⬅',L:'⬅',U:'⬇',D:'⬆'}[ORDER[scanI]];
+  [...F].forEach(f=>{const m=gCube.material['RLUDFB'.indexOf(f)];m.map&&m.map.dispose();m.map=faceTexture(f);m.needsUpdate=true});drawNet()}
+(function spin(now){requestAnimationFrame(spin);if(!gRen||$('scanBox').hidden)return;
+  const[a,b]=TURN[ORDER[scanI]],t=((now||0)%2400)/2400,k=Math.min(1,Math.max(0,(t-.15)/.5)),e=k*k*(3-2*k);
+  gCube.rotation.set(a[0]+(b[0]-a[0])*e,a[1]+(b[1]-a[1])*e,0);gRen.render(gScene,gCam)})();
+ORDER.forEach((f,i)=>{const b=document.createElement('button');b.dataset.c=f;b.onclick=()=>{scanI=i;guide()};$('sides').appendChild(b)});
+const dots=[];for(let i=0;i<9;i++)dots.push($('grid').appendChild(document.createElement('i')).appendChild(document.createElement('b')));
+/* live preview of what the camera reads in each square */
+setInterval(()=>{const v=$('video'),on=stream&&v.videoWidth;const s=on&&sample(v,v.videoWidth,v.videoHeight);dots.forEach((d,i)=>{d.style.visibility=on?'':'hidden';if(on)d.style.background=css(s[i])})},350);
 function stopCam(){stream&&stream.getTracks().forEach(t=>t.stop());stream=null}
 async function startCam(){
   stopCam();
@@ -2254,6 +2384,7 @@ async function startCam(){
     if($('scanBox').hidden){s.getTracks().forEach(t=>t.stop());return}
     stopCam();stream=s;$('video').srcObject=s;
     const set=s.getVideoTracks()[0].getSettings();$('video').style.transform=set.facingMode=='environment'?'':'scaleX(-1)';say(null);
+    $('torch').hidden=!s.getVideoTracks()[0].getCapabilities?.().torch;torchOn=false;
   }catch(e){say(()=>T[lang].eCam)}
 }
 function mode(scan){$('scanBox').hidden=!scan;$('mScan').classList.toggle('on',scan);$('mManual').classList.toggle('on',!scan);if(scan){guide();startCam()}else stopCam()}
@@ -2263,36 +2394,43 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCam();e
 function sample(src,w,h){
   const S=300,cv=document.createElement('canvas');cv.width=cv.height=S;const g=cv.getContext('2d',{willReadFrequently:true}),m=Math.min(w,h);
   g.drawImage(src,(w-m)/2,(h-m)/2,m,m,0,0,S,S);
-  const out=[];for(let i=0;i<9;i++){const cell=S*.7/3,x=S*.15+(i%3+.5)*cell,y=S*.15+((i/3|0)+.5)*cell,d=g.getImageData(x-10,y-10,20,20).data;
-    const ch=[0,1,2].map(k=>{const a=[];for(let p=k;p<d.length;p+=4)a.push(d[p]);a.sort((u,v)=>u-v);return a[a.length>>1]});out.push(ch)}
+  const out=[];for(let i=0;i<9;i++){const cell=S*.7/3,x=S*.15+(i%3+.5)*cell,y=S*.15+((i/3|0)+.5)*cell,R=18,d=g.getImageData(x-R,y-R,2*R,2*R).data,px=[];
+    for(let p=0;p<d.length;p+=4)px.push([d[p],d[p+1],d[p+2]]);
+    /* drop the darkest pixels (gaps, shadow) and brightest (glare), then average */
+    px.sort((a,b)=>a[0]+a[1]+a[2]-b[0]-b[1]-b[2]);const mid=px.slice(px.length*.2|0,px.length*.75|0);
+    out.push([0,1,2].map(k=>Math.round(mid.reduce((t,p)=>t+p[k],0)/mid.length)))}
   return out;
 }
-function guess([r,g,b]){
-  const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn,s=mx?d/mx:0;
-  if(s<.28)return'U';
-  let h=mx==r?((g-b)/d+6)%6:mx==g?(b-r)/d+2:(r-g)/d+4;h*=60;
-  return h<12||h>=330?'R':h<42?'L':h<75?'D':h<180?'F':h<270?'B':'R';
-}
-function lab([r,g,b]){
-  const l=v=>(v/=255)>.04045?((v+.055)/1.055)**2.4:v/12.92;[r,g,b]=[l(r),l(g),l(b)];
-  const f=t=>t>.008856?Math.cbrt(t):7.787*t+16/116;
-  const x=f((r*.4124+g*.3576+b*.1805)/.95047),y=f(r*.2126+g*.7152+b*.0722),z=f((r*.0193+g*.1192+b*.9505)/1.08883);
-  return[116*y-16,500*(x-y),200*(y-z)];
-}
-/* after all 6 faces: match every sticker to the 6 scanned centers, 9 of each */
+/* after all 6 sides are scanned */
+let unsure=new Set(), scanRun=0;
 function calibrate(){
-  const ref=samples.map(s=>lab(s[4])),pairs=[],count=Array(6).fill(1),done=[];
-  samples.forEach((s,f)=>s.forEach((rgb,i)=>{if(i==4)return;const p=lab(rgb);ref.forEach((q,c)=>pairs.push([(p[0]-q[0])**2*.35+(p[1]-q[1])**2+(p[2]-q[2])**2,f*9+i,c]))}));
-  pairs.sort((a,b)=>a[0]-b[0]);
-  for(const[,k,c]of pairs){if(done[k]||count[c]>=9)continue;done[k]=true;count[c]++;if(!manual[k])state[k]=F[c]}
+  const fixed=[];manual.forEach((m,k)=>{if(m&&state[k])fixed[k]=F.indexOf(state[k])});
+  const r=resolveScan(samples,fixed),at=k=>r.src[k/9|0]*9+r.maps[r.turns[k/9|0]][k%9];
+  state=r.st.map(c=>F[c]);const all=Array.from({length:54},(_,k)=>at(k));
+  samples=[0,1,2,3,4,5].map(f=>all.slice(f*9,f*9+9).map(k=>samples[k/9|0][k%9]));
+  const m=manual;manual=all.map(k=>m[k]);
+  unsure=new Set(r.unsure);custom=true;setColors(Object.fromEntries([...F].map((f,i)=>[f,css(samples[i][4])])));
+  if(samples.some((a,i)=>samples.some((b,j)=>j>i&&dist(a[4],b[4])<30)))return'same';
+  if(r.cost>BAD_SCAN)return'poor';
+  if(r.dev&&r.gap<60)return'many';
+  return unsure.size?'unsure':r.dev?'fixed':null;
 }
-function take(src,w,h){
-  if(!w)return;const f=ORDER[scanI],fi=F.indexOf(f);samples[fi]=sample(src,w,h);
-  samples[fi].forEach((rgb,i)=>{const k=fi*9+i;manual[k]=false;if(i!=4)state[k]=guess(rgb)});
-  if(samples.every(Boolean))calibrate();
-  scanI=(scanI+1)%6;changed();guide();
+const BAD_SCAN=5000;
+function take(src,w,h,ready){
+  if(!w)return;const f=ORDER[scanI],fi=F.indexOf(f);samples[fi]=ready||sample(src,w,h);
+  for(let i=0;i<9;i++){manual[fi*9+i]=false;state[fi*9+i]=null}
+  let note=null;
+  if(samples.every(Boolean))note=calibrate();
+  else{custom=true}
+  const next=ORDER.findIndex(x=>!samples[F.indexOf(x)]);scanI=next<0?scanI:next;
+  changed();guide();if(note)say(()=>T[lang][note]);
 }
-$('shot').onclick=()=>{if(stream)take($('video'),$('video').videoWidth,$('video').videoHeight)};
+$('shot').onclick=async()=>{const v=$('video');if(!stream||!v.videoWidth)return;$('shot').disabled=true;const run=scanRun;
+  /* average a few frames to remove camera noise */
+  const shots=[];for(let n=0;n<5;n++){shots.push(sample(v,v.videoWidth,v.videoHeight));await new Promise(r=>setTimeout(r,50))}
+  $('shot').disabled=false;
+  if(!stream||$('scanBox').hidden||run!==scanRun)return; /* left scan mode or reset meanwhile */
+  take(v,v.videoWidth,v.videoHeight,shots[0].map((_,i)=>[0,1,2].map(c=>shots.map(s=>s[i][c]).sort((x,y)=>x-y)[2])))};
 $('file').onchange=e=>{const file=e.target.files[0];e.target.value='';if(!file)return;const im=new Image(),u=URL.createObjectURL(file);im.onload=()=>{
   /* a cropped photo is the face itself: shrink it into the guide area */
   const m=Math.min(im.width,im.height),cv=document.createElement('canvas');cv.width=cv.height=1000;cv.getContext('2d').drawImage(im,(im.width-m)/2,(im.height-m)/2,m,m,150,150,700,700);take(cv,1000,1000);URL.revokeObjectURL(u)};im.src=u};
